@@ -72,24 +72,6 @@ def _account_body(client: KisClient) -> dict[str, str]:
     }
 
 
-def _get_buying_power(client: KisClient, exchange: str = "NASD") -> float:
-    """Fetch available cash via inquire-psamount (works during US market hours)."""
-    try:
-        payload = client.get(
-            "/uapi/overseas-stock/v1/trading/inquire-psamount",
-            tr_id="TTTS3007R",
-            params={
-                **_account_body(client),
-                "OVRS_EXCG_CD": normalize_exchange(exchange),
-                "OVRS_ORD_UNPR": "1.00",
-                "ITEM_CD": "AAPL",
-            },
-        )
-        output = payload.get("output", {})
-        return _to_float(output.get("ord_psbl_frcr_amt"))
-    except Exception:
-        return 0.0
-
 
 def _status_from_pending_row(qty: int, filled_qty: int, remaining_qty: int) -> OrderStatus:
     if remaining_qty <= 0 and filled_qty >= qty:
@@ -173,15 +155,20 @@ def get_bars(
 
 
 def get_balance(client: KisClient) -> Balance:
+    """Fetch US portfolio using inquire-present-balance (CTRP6504R).
+
+    This API works during US market hours, unlike inquire-balance (TTTS3012R)
+    which returns empty results while the US market is open.
+    """
     payload = client.get(
-        "/uapi/overseas-stock/v1/trading/inquire-balance",
-        tr_id="TTTS3012R",
+        "/uapi/overseas-stock/v1/trading/inquire-present-balance",
+        tr_id="CTRP6504R",
         params={
             **_account_body(client),
-            "OVRS_EXCG_CD": " ",
-            "TR_CRCY_CD": " ",
-            "CTX_AREA_FK200": "",
-            "CTX_AREA_NK200": "",
+            "WCRC_FRCR_DVSN_CD": "02",
+            "NATN_CD": "840",
+            "TR_MKET_CD": "00",
+            "INQR_DVSN_CD": "00",
         },
     )
 
@@ -189,39 +176,44 @@ def get_balance(client: KisClient) -> Balance:
     rows = payload.get("output1", [])
     if isinstance(rows, list):
         for row in rows:
-            symbol = str(row.get("ovrs_pdno", "")).strip()
-            qty = _to_int(row.get("ovrs_cblc_qty"))
+            symbol = str(row.get("pdno", "")).strip()
+            qty_raw = _to_float(row.get("cblc_qty13"))
+            qty = int(qty_raw) if qty_raw == int(qty_raw) else 0
             if not symbol or qty <= 0:
                 continue
             exchange = str(row.get("ovrs_excg_cd", "")).strip() or None
-            currency = str(row.get("tr_crcy_cd", "")).strip() or None
+            currency = str(row.get("buy_crcy_cd", "")).strip() or None
             positions.append(
                 Position(
                     symbol=symbol,
-                    name=str(row.get("ovrs_item_name", symbol)),
+                    name=str(row.get("prdt_name", symbol)),
                     market=Market.US,
                     qty=qty,
-                    avg_price=_to_float(row.get("pchs_avg_pric")),
-                    current_price=_to_float(row.get("now_pric2")),
-                    pnl=_to_float(row.get("frcr_evlu_pfls_amt")),
-                    pnl_pct=_to_float(row.get("evlu_pfls_rt")),
-                    market_value=_to_float(row.get("ovrs_stck_evlu_amt")),
+                    avg_price=_to_float(row.get("avg_unpr3")),
+                    current_price=_to_float(row.get("ovrs_now_pric1")),
+                    pnl=_to_float(row.get("evlu_pfls_amt2")),
+                    pnl_pct=_to_float(row.get("evlu_pfls_rt1")),
+                    market_value=_to_float(row.get("frcr_evlu_amt2")),
                     currency=currency,
                     exchange=exchange,
                 ),
             )
 
-    summary = payload.get("output2", {})
-    if not isinstance(summary, dict):
-        summary = {}
+    # output2 is a list of currency summaries; find USD entry
+    usd_summary: dict = {}
+    output2 = payload.get("output2", [])
+    if isinstance(output2, list):
+        for entry in output2:
+            if str(entry.get("crcy_cd", "")).strip() == "USD":
+                usd_summary = entry
+                break
 
-    available_cash = _to_float(summary.get("frcr_pchs_amt1"))
-    total_value = _to_float(summary.get("tot_evlu_pfls_amt"))
+    available_cash = _to_float(usd_summary.get("frcr_drwg_psbl_amt_1"))
 
-    # inquire-balance returns empty during US market hours.
-    # Fall back to inquire-psamount to get available cash.
-    if not positions and available_cash == 0.0:
-        available_cash = _get_buying_power(client)
+    output3 = payload.get("output3", {})
+    if not isinstance(output3, dict):
+        output3 = {}
+    total_value = _to_float(output3.get("tot_asst_amt"))
 
     return Balance(
         market=Market.US,
