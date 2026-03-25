@@ -1,0 +1,43 @@
+# environment
+.env
+.env.local
+
+# runtime data
+data/
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+
+# virtualenvs
+.venv/
+venv/
+env/
+
+# tooling caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.dmypy.json
+.uv-cache/
+
+# coverage
+.coverage
+htmlcov/
+
+# editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# macOS
+.DS_Store

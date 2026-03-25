@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kis-cli"
+version = "0.1.0"
+description = "Python CLI wrapper for the KIS (Korea Investment & Securities) Open Trading API"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "nosorae" }]
+dependencies = [
+  "click>=8.1",
+  "httpx>=0.27",
+  "pandas>=2.2",
+  "python-dotenv>=1.0",
+  "websockets>=15.0",
+  "pycryptodome>=3.20",
+]
+
+[project.optional-dependencies]
+dev = [
+  "mypy>=1.10",
+  "pandas-stubs>=2.2",
+  "pre-commit>=3.7",
+  "pytest>=8.3",
+  "pytest-httpx>=0.35",
+  "ruff>=0.11",
+]
+
+[project.scripts]
+kis = "kis_cli.cli.main:cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kis_cli"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "TCH"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
