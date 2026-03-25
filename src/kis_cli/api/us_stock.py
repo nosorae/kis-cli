@@ -72,6 +72,25 @@ def _account_body(client: KisClient) -> dict[str, str]:
     }
 
 
+def _get_buying_power(client: KisClient, exchange: str = "NASD") -> float:
+    """Fetch available cash via inquire-psamount (works during US market hours)."""
+    try:
+        payload = client.get(
+            "/uapi/overseas-stock/v1/trading/inquire-psamount",
+            tr_id="TTTS3007R",
+            params={
+                **_account_body(client),
+                "OVRS_EXCG_CD": normalize_exchange(exchange),
+                "OVRS_ORD_UNPR": "1.00",
+                "ITEM_CD": "AAPL",
+            },
+        )
+        output = payload.get("output", {})
+        return _to_float(output.get("ord_psbl_frcr_amt"))
+    except Exception:
+        return 0.0
+
+
 def _status_from_pending_row(qty: int, filled_qty: int, remaining_qty: int) -> OrderStatus:
     if remaining_qty <= 0 and filled_qty >= qty:
         return OrderStatus.FILLED
@@ -195,11 +214,20 @@ def get_balance(client: KisClient) -> Balance:
     summary = payload.get("output2", {})
     if not isinstance(summary, dict):
         summary = {}
+
+    available_cash = _to_float(summary.get("frcr_pchs_amt1"))
+    total_value = _to_float(summary.get("tot_evlu_pfls_amt"))
+
+    # inquire-balance returns empty during US market hours.
+    # Fall back to inquire-psamount to get available cash.
+    if not positions and available_cash == 0.0:
+        available_cash = _get_buying_power(client)
+
     return Balance(
         market=Market.US,
         positions=positions,
-        available_cash=0.0,
-        total_value=_to_float(summary.get("tot_evlu_pfls_amt")),
+        available_cash=available_cash,
+        total_value=total_value if total_value else available_cash,
         net_asset=None,
         currency="USD",
     )
