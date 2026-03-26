@@ -13,12 +13,36 @@ from kis_cli.output.tables import (
     render_orderbook,
     render_orders,
     render_price,
+    render_ranking,
 )
 
 
 @click.group()
 def kr() -> None:
     """Domestic stock commands."""
+
+
+@kr.command()
+@click.option("--type", "rank_type", type=click.Choice(["volume", "change"]), default="volume", show_default=True)
+@click.option("--count", type=int, default=20, show_default=True)
+@click.option("--direction", type=click.Choice(["up", "down"]), default="up", show_default=True)
+@click.option("--format", "format_override", type=click.Choice(["text", "json"]))
+@click.pass_context
+def ranking(
+    ctx: click.Context,
+    rank_type: str,
+    count: int,
+    direction: str,
+    format_override: str | None,
+) -> None:
+    """Fetch domestic stock ranking (volume or change rate)."""
+
+    with build_client() as client:
+        if rank_type == "volume":
+            result = kr_stock.get_volume_ranking(client, count=count)
+        else:
+            result = kr_stock.get_fluctuation_ranking(client, count=count, direction=direction)
+    emit(result, fmt=resolve_format(ctx, format_override), render_text=render_ranking)
 
 
 @kr.command()

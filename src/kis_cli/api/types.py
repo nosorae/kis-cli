@@ -154,6 +154,23 @@ class Order:
 
 
 @dataclass(frozen=True)
+class RankingItem:
+    """Single entry in a market ranking list."""
+
+    rank: int
+    symbol: str
+    name: str
+    market: Market
+    current: float
+    change: float
+    change_pct: float
+    volume: int
+    trade_amount: float | None = None
+    currency: str | None = None
+    exchange: str | None = None
+
+
+@dataclass(frozen=True)
 class StreamEvent:
     """Normalized stream event."""
 

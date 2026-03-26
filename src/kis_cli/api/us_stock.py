@@ -16,6 +16,7 @@ from kis_cli.api.types import (
     OrderType,
     Position,
     Price,
+    RankingItem,
 )
 from kis_cli.core.market_time import KST
 
@@ -79,6 +80,89 @@ def _status_from_pending_row(qty: int, filled_qty: int, remaining_qty: int) -> O
     if filled_qty <= 0:
         return OrderStatus.PENDING
     return OrderStatus.PARTIAL
+
+
+RANKING_EXCHANGE_CODES = {
+    "NASD": "NAS",
+    "NYSE": "NYS",
+    "AMEX": "AMS",
+}
+
+
+def get_volume_ranking(
+    client: KisClient, exchange: str = "NASD", count: int = 20
+) -> list[RankingItem]:
+    """Fetch US stocks ranked by trading volume."""
+    normalized = normalize_exchange(exchange)
+    excd = RANKING_EXCHANGE_CODES.get(normalized, PRICE_EXCHANGE_CODES[normalized])
+    payload = client.get(
+        "/uapi/overseas-stock/v1/ranking/trade-vol",
+        tr_id="HHDFS76310010",
+        params={
+            "AUTH": "",
+            "EXCD": excd,
+            "NDAY": "0",
+            "VOL_RANG": "0",
+            "KEYB": "",
+        },
+    )
+    return _parse_us_ranking(payload.get("output2", []), normalized, count)
+
+
+def get_updown_ranking(
+    client: KisClient, exchange: str = "NASD", count: int = 20, *, direction: str = "up"
+) -> list[RankingItem]:
+    """Fetch US stocks ranked by price change rate.
+
+    Args:
+        direction: "up" for top gainers, "down" for top losers.
+    """
+    normalized = normalize_exchange(exchange)
+    excd = RANKING_EXCHANGE_CODES.get(normalized, PRICE_EXCHANGE_CODES[normalized])
+    payload = client.get(
+        "/uapi/overseas-stock/v1/ranking/updown-rate",
+        tr_id="HHDFS76290000",
+        params={
+            "AUTH": "",
+            "EXCD": excd,
+            "NDAY": "0",
+            "GUBN": "1" if direction == "up" else "0",
+            "VOL_RANG": "0",
+            "KEYB": "",
+        },
+    )
+    return _parse_us_ranking(payload.get("output2", []), normalized, count)
+
+
+def _parse_us_ranking(rows: list[dict], exchange: str, count: int) -> list[RankingItem]:
+    if not isinstance(rows, list):
+        return []
+    items: list[RankingItem] = []
+    for i, row in enumerate(rows[:count]):
+        symbol = str(row.get("symb", "")).strip()
+        if not symbol:
+            continue
+        name = str(row.get("name", "")).strip() or str(row.get("ename", "")).strip() or symbol
+        sign = str(row.get("sign", ""))
+        change = _to_float(row.get("diff"))
+        if sign in ("4", "5"):
+            change = -abs(change)
+        items.append(
+            RankingItem(
+                rank=_to_int(row.get("rank", i + 1)),
+                symbol=symbol,
+                name=name,
+                market=Market.US,
+                current=_to_float(row.get("last")),
+                change=change,
+                change_pct=_to_float(row.get("rate")),
+                volume=_to_int(row.get("tvol")),
+                trade_amount=_to_float(row.get("tamt")) or None,
+                currency=CURRENCY_BY_EXCHANGE.get(exchange, "USD"),
+                exchange=exchange,
+            ),
+        )
+    return items
 
 
 def get_price(client: KisClient, ticker: str, exchange: str = "NASD") -> Price:

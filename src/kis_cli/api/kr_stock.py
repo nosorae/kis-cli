@@ -20,6 +20,7 @@ from kis_cli.api.types import (
     OrderType,
     Position,
     Price,
+    RankingItem,
 )
 from kis_cli.core.market_time import KST
 
@@ -184,6 +185,88 @@ def _resample_bars(bars: Sequence[Bar], interval: int) -> list[Bar]:
         )
         for index, row in aggregated.iterrows()
     ]
+
+
+def get_volume_ranking(client: KisClient, count: int = 20) -> list[RankingItem]:
+    """Fetch KR stocks ranked by trading volume."""
+    payload = client.get(
+        "/uapi/domestic-stock/v1/quotations/volume-rank",
+        tr_id="FHPST01710000",
+        params={
+            "FID_COND_MRKT_DIV_CODE": "J",
+            "FID_COND_SCR_DIV_CODE": "20171",
+            "FID_INPUT_ISCD": "0000",
+            "FID_DIV_CLS_CODE": "0",
+            "FID_BLNG_CLS_CODE": "0",
+            "FID_TRGT_CLS_CODE": "111111111",
+            "FID_TRGT_EXLS_CLS_CODE": "0000000000",
+            "FID_INPUT_PRICE_1": "",
+            "FID_INPUT_PRICE_2": "",
+            "FID_VOL_CNT": "",
+            "FID_INPUT_DATE_1": "",
+        },
+    )
+    return _parse_kr_ranking(payload.get("output", []), count)
+
+
+def get_fluctuation_ranking(
+    client: KisClient, count: int = 20, *, direction: str = "up"
+) -> list[RankingItem]:
+    """Fetch KR stocks ranked by price change rate.
+
+    Args:
+        direction: "up" for top gainers, "down" for top losers.
+    """
+    payload = client.get(
+        "/uapi/domestic-stock/v1/ranking/fluctuation",
+        tr_id="FHPST01700000",
+        params={
+            "fid_cond_mrkt_div_code": "J",
+            "fid_cond_scr_div_code": "20170",
+            "fid_input_iscd": "0000",
+            "fid_rank_sort_cls_code": "0",
+            "fid_input_cnt_1": str(count),
+            "fid_prc_cls_code": "0",
+            "fid_input_price_1": "",
+            "fid_input_price_2": "",
+            "fid_vol_cnt": "",
+            "fid_trgt_cls_code": "111111111",
+            "fid_trgt_exls_cls_code": "0000000000",
+            "fid_div_cls_code": "0",
+            "fid_rsfl_rate1": "" if direction == "up" else "",
+            "fid_rsfl_rate2": "" if direction == "up" else "",
+        },
+    )
+    return _parse_kr_ranking(payload.get("output", []), count)
+
+
+def _parse_kr_ranking(rows: list[dict], count: int) -> list[RankingItem]:
+    if not isinstance(rows, list):
+        return []
+    items: list[RankingItem] = []
+    for row in rows[:count]:
+        symbol = str(row.get("mksc_shrn_iscd") or row.get("stck_shrn_iscd", "")).strip()
+        if not symbol:
+            continue
+        sign = str(row.get("prdy_vrss_sign", ""))
+        change = _to_float(row.get("prdy_vrss"))
+        if sign in ("4", "5"):
+            change = -abs(change)
+        items.append(
+            RankingItem(
+                rank=_to_int(row.get("data_rank", 0)),
+                symbol=symbol,
+                name=str(row.get("hts_kor_isnm", symbol)),
+                market=Market.KR,
+                current=_to_float(row.get("stck_prpr")),
+                change=change,
+                change_pct=_to_float(row.get("prdy_ctrt")),
+                volume=_to_int(row.get("acml_vol")),
+                trade_amount=_to_float(row.get("acml_tr_pbmn")) or None,
+                currency="KRW",
+            ),
+        )
+    return items
 
 
 def get_price(client: KisClient, symbol: str) -> Price:

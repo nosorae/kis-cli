@@ -7,12 +7,39 @@ import click
 from kis_cli.api import us_stock
 from kis_cli.cli._shared import build_client, ensure_confirmed, resolve_format
 from kis_cli.output.formatter import emit
-from kis_cli.output.tables import render_balance, render_bars, render_orders, render_price
+from kis_cli.output.tables import render_balance, render_bars, render_orders, render_price, render_ranking
 
 
 @click.group()
 def us() -> None:
     """US stock commands."""
+
+
+@us.command()
+@click.option("--type", "rank_type", type=click.Choice(["volume", "change"]), default="volume", show_default=True)
+@click.option("--exchange", default="NASD", show_default=True)
+@click.option("--count", type=int, default=20, show_default=True)
+@click.option("--direction", type=click.Choice(["up", "down"]), default="up", show_default=True)
+@click.option("--format", "format_override", type=click.Choice(["text", "json"]))
+@click.pass_context
+def ranking(
+    ctx: click.Context,
+    rank_type: str,
+    exchange: str,
+    count: int,
+    direction: str,
+    format_override: str | None,
+) -> None:
+    """Fetch overseas stock ranking (volume or change rate)."""
+
+    with build_client() as client:
+        if rank_type == "volume":
+            result = us_stock.get_volume_ranking(client, exchange=exchange, count=count)
+        else:
+            result = us_stock.get_updown_ranking(
+                client, exchange=exchange, count=count, direction=direction
+            )
+    emit(result, fmt=resolve_format(ctx, format_override), render_text=render_ranking)
 
 
 @us.command()

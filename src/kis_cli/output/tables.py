@@ -9,7 +9,7 @@ import click
 
 if TYPE_CHECKING:
     from kis_cli.api.auth import CredentialStatus
-    from kis_cli.api.types import Balance, Bar, Order, OrderBook, Price, StreamEvent
+    from kis_cli.api.types import Balance, Bar, Order, OrderBook, Price, RankingItem, StreamEvent
 
 
 def _signed(value: float, precision: int = 2) -> str:
@@ -115,6 +115,25 @@ def render_orders(orders: list[Order]) -> None:
             f"{order.side.value:<5} {order.order_type.value:<8} "
             f"{order.qty:>8,} {price_text:>12} "
             f"{order.filled_qty:>8,} {order.status.value:<10}",
+        )
+
+
+def render_ranking(items: list[RankingItem]) -> None:
+    if not items:
+        click.echo("No ranking data.")
+        return
+    is_kr = items[0].market.value == "kr"
+    click.echo(
+        f"{'#':>3} {'Symbol':<10} {'Name':<20} {'Price':>12}"
+        f" {'Change':>10} {'Chg%':>8} {'Volume':>14}"
+    )
+    for item in items:
+        prefix = "" if is_kr else "$"
+        price_fmt = f"{item.current:,.0f}" if is_kr else f"{prefix}{item.current:,.2f}"
+        chg_fmt = f"{_signed(item.change, 0 if is_kr else 2)}"
+        click.echo(
+            f"{item.rank:>3} {item.symbol:<10} {item.name[:20]:<20} {price_fmt:>12}"
+            f" {chg_fmt:>10} {_signed(item.change_pct):>7}% {item.volume:>14,}"
         )
 
 
