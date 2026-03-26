@@ -165,8 +165,11 @@ def cancel(
     """Cancel a domestic order."""
 
     ensure_confirmed(force, f"Cancel domestic order {order_id} for {symbol}?")
-    with build_client() as client:
-        result = kr_stock.cancel(client, order_id, symbol)
+    try:
+        with build_client() as client:
+            result = kr_stock.cancel(client, order_id, symbol)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
 
     def render_text(data: dict[str, str]) -> None:
         click.echo(f"Cancelled {data['order_id']} for {data['symbol']}")

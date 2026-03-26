@@ -12,6 +12,7 @@ from kis_cli.api.kr_stock import (
     _status_from_order,
     buy,
     cancel,
+    get_orders,
     get_orderbook,
     get_price,
     sell,
@@ -217,7 +218,29 @@ def test_sell_all(config, mock_auth) -> None:
 
 
 def test_cancel(config, mock_auth) -> None:
-    transport = _kr_post_transport({"order-rvsecncl": _ORDER_OUTPUT})
+    transport = _kr_multi_transport(
+        [
+            {
+                "rt_cd": "0",
+                "output": [
+                    {
+                        "odno": "0001234567",
+                        "pdno": "005930",
+                        "prdt_name": "삼성전자",
+                        "sll_buy_dvsn_cd": "02",
+                        "ord_dvsn_name": "지정가",
+                        "ord_qty": "1",
+                        "ord_unpr": "71000",
+                        "ord_tmd": "103000",
+                        "tot_ccld_qty": "0",
+                        "psbl_qty": "1",
+                        "rvse_cncl_dvsn_name": "",
+                    }
+                ],
+            },
+            _ORDER_OUTPUT,
+        ]
+    )
     client = KisClient(config, auth=mock_auth, transport=transport)
 
     result = cancel(client, "0001234567", "005930")
@@ -249,12 +272,107 @@ def test_order_type_from_text_market() -> None:
 
 
 def test_status_filled() -> None:
-    assert _status_from_order(10, 10, "") == OrderStatus.FILLED
+    assert _status_from_order(10, 10, 0, "") == OrderStatus.FILLED
 
 
 def test_status_pending() -> None:
-    assert _status_from_order(10, 0, "") == OrderStatus.PENDING
+    assert _status_from_order(10, 0, 10, "") == OrderStatus.PENDING
 
 
 def test_status_partial() -> None:
-    assert _status_from_order(10, 5, "") == OrderStatus.PARTIAL
+    assert _status_from_order(10, 5, 5, "") == OrderStatus.PARTIAL
+
+
+def test_status_cancelled_when_remaining_qty_is_zero() -> None:
+    assert _status_from_order(10, 0, 0, "현금매수") == OrderStatus.CANCELLED
+
+
+def test_get_orders_pending_only_requests_unfilled_rows(config, mock_auth) -> None:
+    captured_query: dict[str, str] = {}
+
+    payload = {
+        "rt_cd": "0",
+        "output": [
+            {
+                "odno": "0000000002",
+                "pdno": "005930",
+                "prdt_name": "삼성전자",
+                "sll_buy_dvsn_cd": "02",
+                "ord_qty": "1",
+                "tot_ccld_qty": "1",
+                "psbl_qty": "0",
+                "ord_unpr": "71000",
+                "rvse_cncl_dvsn_name": "",
+                "ord_dvsn_name": "지정가",
+                "ord_tmd": "090100",
+            },
+            {
+                "odno": "0000000001",
+                "pdno": "005930",
+                "prdt_name": "삼성전자",
+                "sll_buy_dvsn_cd": "02",
+                "ord_qty": "1",
+                "tot_ccld_qty": "0",
+                "psbl_qty": "1",
+                "ord_unpr": "70000",
+                "rvse_cncl_dvsn_name": "",
+                "ord_dvsn_name": "지정가",
+                "ord_tmd": "090000",
+            },
+        ],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_query.update(dict(request.url.params))
+        return httpx.Response(200, json=payload)
+
+    client = KisClient(config, auth=mock_auth, transport=httpx.MockTransport(handler))
+
+    orders = get_orders(client, pending_only=True)
+
+    assert captured_query["INQR_DVSN_1"] == "0"
+    assert captured_query["INQR_DVSN_2"] == "0"
+    assert [order.order_id for order in orders] == ["0000000001"]
+    assert orders[0].status == OrderStatus.PENDING
+
+
+def test_get_orders_marks_cancelled_original_rows(config, mock_auth) -> None:
+    payload = {
+        "rt_cd": "0",
+        "output1": [
+            {
+                "odno": "0000000003",
+                "pdno": "005930",
+                "prdt_name": "삼성전자",
+                "ord_qty": "1",
+                "tot_ccld_qty": "0",
+                "rmn_qty": "0",
+                "ord_unpr": "150000",
+                "avg_prvs": "0",
+                "sll_buy_dvsn_cd_name": "현금매수",
+                "ord_dvsn_name": "지정가",
+                "ord_tmd": "091000",
+            }
+        ],
+    }
+    client = KisClient(
+        config,
+        auth=mock_auth,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+    )
+
+    orders = get_orders(client)
+
+    assert orders[0].status == OrderStatus.CANCELLED
+
+
+def test_cancel_raises_when_order_is_not_cancelable(config, mock_auth) -> None:
+    payload = {"rt_cd": "0", "output": []}
+    client = KisClient(
+        config,
+        auth=mock_auth,
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+    )
+
+    with pytest.raises(ValueError, match="not cancelable"):
+        cancel(client, "0001234567", "005930")

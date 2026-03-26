@@ -47,6 +47,15 @@ def _side_from_text(raw: str) -> OrderSide:
     return OrderSide.SELL
 
 
+def _side_from_code_or_text(raw_code: str, raw_text: str) -> OrderSide:
+    code = str(raw_code).strip()
+    if code == "02":
+        return OrderSide.BUY
+    if code == "01":
+        return OrderSide.SELL
+    return _side_from_text(raw_text)
+
+
 def _order_type_from_text(raw: str, price: float | None) -> OrderType:
     lowered = raw.lower()
     if "시장" in raw or "market" in lowered or price is None:
@@ -54,11 +63,25 @@ def _order_type_from_text(raw: str, price: float | None) -> OrderType:
     return OrderType.LIMIT
 
 
-def _status_from_order(qty: int, filled_qty: int, raw_status: str) -> OrderStatus:
+def _status_from_order(qty: int, filled_qty: int, remaining_qty: int, raw_status: str) -> OrderStatus:
     if "거부" in raw_status or "reject" in raw_status.lower():
         return OrderStatus.REJECTED
     if "취소" in raw_status:
         return OrderStatus.CANCELLED
+    if remaining_qty <= 0 and filled_qty <= 0:
+        return OrderStatus.CANCELLED
+    if filled_qty <= 0:
+        return OrderStatus.PENDING
+    if filled_qty >= qty:
+        return OrderStatus.FILLED
+    return OrderStatus.PARTIAL
+
+
+def _status_from_cancelable_qty(qty: int, filled_qty: int, cancelable_qty: int) -> OrderStatus:
+    if cancelable_qty <= 0 and filled_qty <= 0:
+        return OrderStatus.CANCELLED
+    if cancelable_qty <= 0 and filled_qty >= qty:
+        return OrderStatus.FILLED
     if filled_qty <= 0:
         return OrderStatus.PENDING
     if filled_qty >= qty:
@@ -71,6 +94,58 @@ def _account_body(client: KisClient) -> dict[str, str]:
         "CANO": client.config.account_number,
         "ACNT_PRDT_CD": client.config.account_product_code,
     }
+
+
+def _get_cancelable_orders(client: KisClient) -> list[Order]:
+    payload = client.get(
+        "/uapi/domestic-stock/v1/trading/inquire-psbl-rvsecncl",
+        tr_id="TTTC0084R",
+        params={
+            **_account_body(client),
+            "CTX_AREA_FK100": "",
+            "CTX_AREA_NK100": "",
+            "INQR_DVSN_1": "0",
+            "INQR_DVSN_2": "0",
+        },
+    )
+
+    rows = payload.get("output", [])
+    orders: list[Order] = []
+    if not isinstance(rows, list):
+        return orders
+
+    for row in rows:
+        order_id = str(row.get("odno", "")).strip()
+        if not order_id:
+            continue
+        qty = _to_int(row.get("ord_qty"))
+        filled_qty = _to_int(row.get("tot_ccld_qty"))
+        cancelable_qty = _to_int(row.get("psbl_qty"))
+        if cancelable_qty <= 0:
+            continue
+        price = _to_float(row.get("ord_unpr"))
+        raw_status = str(row.get("rvse_cncl_dvsn_name", ""))
+        orders.append(
+            Order(
+                order_id=order_id,
+                symbol=str(row.get("pdno", "")),
+                market=Market.KR,
+                side=_side_from_code_or_text(
+                    str(row.get("sll_buy_dvsn_cd", "")),
+                    raw_status,
+                ),
+                order_type=_order_type_from_text(str(row.get("ord_dvsn_name", "")), price or None),
+                qty=qty,
+                price=price if price > 0 else None,
+                status=_status_from_cancelable_qty(qty, filled_qty, cancelable_qty),
+                filled_qty=filled_qty,
+                filled_price=None,
+                name=str(row.get("prdt_name", "")) or None,
+                order_time=str(row.get("ord_tmd", "")) or None,
+                raw_status=raw_status,
+            ),
+        )
+    return orders
 
 
 def _resample_bars(bars: Sequence[Bar], interval: int) -> list[Bar]:
@@ -255,6 +330,9 @@ def get_balance(client: KisClient) -> Balance:
 
 
 def get_orders(client: KisClient, pending_only: bool = False) -> list[Order]:
+    if pending_only:
+        return _get_cancelable_orders(client)
+
     today = datetime.now(KST).strftime("%Y%m%d")
     payload = client.get(
         "/uapi/domestic-stock/v1/trading/inquire-daily-ccld",
@@ -266,7 +344,7 @@ def get_orders(client: KisClient, pending_only: bool = False) -> list[Order]:
             "SLL_BUY_DVSN_CD": "00",
             "INQR_DVSN": "00",
             "PDNO": "",
-            "CCLD_DVSN": "01" if pending_only else "00",
+            "CCLD_DVSN": "00",
             "ORD_GNO_BRNO": "",
             "ODNO": "",
             "INQR_DVSN_3": "00",
@@ -287,6 +365,7 @@ def get_orders(client: KisClient, pending_only: bool = False) -> list[Order]:
             continue
         qty = _to_int(row.get("ord_qty"))
         filled_qty = _to_int(row.get("tot_ccld_qty"))
+        remaining_qty = _to_int(row.get("rmn_qty"))
         price = _to_float(row.get("ord_unpr"))
         raw_status = str(row.get("sll_buy_dvsn_cd_name", ""))
         orders.append(
@@ -298,7 +377,7 @@ def get_orders(client: KisClient, pending_only: bool = False) -> list[Order]:
                 order_type=_order_type_from_text(str(row.get("ord_dvsn_name", "")), price or None),
                 qty=qty,
                 price=price if price > 0 else None,
-                status=_status_from_order(qty, filled_qty, raw_status),
+                status=_status_from_order(qty, filled_qty, remaining_qty, raw_status),
                 filled_qty=filled_qty,
                 filled_price=_to_float(row.get("avg_prvs")) or None,
                 name=str(row.get("prdt_name", "")) or None,
@@ -402,6 +481,15 @@ def sell(
 
 
 def cancel(client: KisClient, order_id: str, symbol: str) -> dict[str, str]:
+    cancelable_orders = _get_cancelable_orders(client)
+    symbol_matches = [
+        order
+        for order in cancelable_orders
+        if order.order_id == order_id and order.symbol == symbol and order.status in {OrderStatus.PENDING, OrderStatus.PARTIAL}
+    ]
+    if not symbol_matches:
+        raise ValueError(f"order {order_id} for {symbol} is not cancelable")
+
     payload = client.post(
         "/uapi/domestic-stock/v1/trading/order-rvsecncl",
         tr_id="TTTC0013U",
