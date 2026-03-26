@@ -63,10 +63,14 @@ cp .env.example .env
 KIS_APP_KEY=<앱 키>
 KIS_APP_SECRET=<앱 시크릿>
 KIS_ACCOUNT_NO=12345678-01
-KIS_HTS_ID=<HTS ID>         # 체결통보 스트림 사용 시 필요
+KIS_HTS_ID=<고객(HTS) ID>   # kis stream kr fills / us fills 사용 시 필요
 ```
 
 API 키는 [KIS Developers](https://apiportal.koreainvestment.com/)에서 실전투자 계정으로 발급받을 수 있습니다.
+
+`KIS_HTS_ID`는 Open API 앱 키와 다른 값입니다. 한국투자증권 웹/HTS 로그인에 쓰는 고객(HTS) ID이며,
+실시간 체결통보 WebSocket이 이 값을 구독 키로 사용합니다. 시세 조회, 잔고 조회, 일반 주문 조회만 쓸 때는 없어도 되지만
+`kis stream kr fills`, `kis stream us fills`를 쓰려면 반드시 설정해야 합니다.
 
 ## 사용 예시
 
@@ -88,6 +92,9 @@ kis kr buy 005930 --qty 10 --confirm
 
 # 삼성전자 실시간 체결 스트림 (10건 후 종료)
 kis stream kr trade 005930 --events 10 --format json
+
+# 국내 주문/체결 통보 스트림 (고객 HTS ID 필요)
+kis stream kr fills --events 1 --timeout 10 --format json
 ```
 
 ## 요구 사항
