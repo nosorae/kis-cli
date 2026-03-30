@@ -50,7 +50,7 @@ CURRENCY_BY_EXCHANGE = {
 
 def _to_float(value: Any) -> float:
     text = str(value).strip()
-    if not text:
+    if not text or text == "None":
         return 0.0
     return float(text)
 
@@ -104,6 +104,8 @@ def get_volume_ranking(
             "NDAY": "0",
             "VOL_RANG": "0",
             "KEYB": "",
+            "PRC1": "",
+            "PRC2": "",
         },
     )
     return _parse_us_ranking(payload.get("output2", []), normalized, count)
