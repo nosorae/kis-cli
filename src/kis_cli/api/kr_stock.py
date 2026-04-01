@@ -31,8 +31,10 @@ if TYPE_CHECKING:
 
 
 def _to_float(value: Any) -> float:
+    if value is None:
+        return 0.0
     text = str(value).strip()
-    if not text:
+    if not text or text == "None":
         return 0.0
     return float(text)
 
@@ -64,7 +66,12 @@ def _order_type_from_text(raw: str, price: float | None) -> OrderType:
     return OrderType.LIMIT
 
 
-def _status_from_order(qty: int, filled_qty: int, remaining_qty: int, raw_status: str) -> OrderStatus:
+def _status_from_order(
+    qty: int,
+    filled_qty: int,
+    remaining_qty: int,
+    raw_status: str,
+) -> OrderStatus:
     if "거부" in raw_status or "reject" in raw_status.lower():
         return OrderStatus.REJECTED
     if "취소" in raw_status:
@@ -568,7 +575,9 @@ def cancel(client: KisClient, order_id: str, symbol: str) -> dict[str, str]:
     symbol_matches = [
         order
         for order in cancelable_orders
-        if order.order_id == order_id and order.symbol == symbol and order.status in {OrderStatus.PENDING, OrderStatus.PARTIAL}
+        if order.order_id == order_id
+        and order.symbol == symbol
+        and order.status in {OrderStatus.PENDING, OrderStatus.PARTIAL}
     ]
     if not symbol_matches:
         raise ValueError(f"order {order_id} for {symbol} is not cancelable")
