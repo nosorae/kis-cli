@@ -8,12 +8,13 @@ import pytest
 from kis_cli.api.client import KisClient
 from kis_cli.api.kr_stock import (
     _order_type_from_text,
+    _parse_kr_ranking,
     _side_from_text,
     _status_from_order,
     buy,
     cancel,
-    get_orders,
     get_orderbook,
+    get_orders,
     get_price,
     sell,
 )
@@ -69,6 +70,27 @@ def test_get_orderbook_parses_levels(config, mock_auth) -> None:
     assert len(result.asks) == 10
     assert result.asks[0].price == 71500
     assert result.bids[0].price == 71000
+
+
+def test_parse_ranking_treats_none_trade_amount_as_missing() -> None:
+    rows = [
+        {
+            "data_rank": "1",
+            "stck_shrn_iscd": "005930",
+            "hts_kor_isnm": "삼성전자",
+            "stck_prpr": "71200",
+            "prdy_vrss": "1200",
+            "prdy_ctrt": "1.72",
+            "acml_vol": "12345678",
+            "acml_tr_pbmn": "None",
+        }
+    ]
+
+    items = _parse_kr_ranking(rows, 20)
+
+    assert len(items) == 1
+    assert items[0].symbol == "005930"
+    assert items[0].trade_amount is None
 
 
 # ---------------------------------------------------------------------------

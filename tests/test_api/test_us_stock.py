@@ -11,6 +11,7 @@ from kis_cli.api.us_stock import (
     buy,
     cancel,
     get_price,
+    get_volume_ranking,
     sell,
 )
 
@@ -39,6 +40,44 @@ def test_get_price_parses_snapshot(config, mock_auth) -> None:
     assert result.current == 182.35
     assert result.change > 0
     assert result.currency == "USD"
+
+
+def test_get_volume_ranking_includes_required_price_range_params(config, mock_auth) -> None:
+    captured: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["path"] = request.url.path
+        captured["prc1"] = request.url.params.get("PRC1", "")
+        captured["prc2"] = request.url.params.get("PRC2", "")
+        captured["excd"] = request.url.params.get("EXCD", "")
+        return httpx.Response(
+            200,
+            json={
+                "rt_cd": "0",
+                "output2": [
+                    {
+                        "rank": "1",
+                        "symb": "AAPL",
+                        "name": "Apple Inc",
+                        "last": "195.00",
+                        "diff": "5.00",
+                        "rate": "2.63",
+                        "tvol": "55000000",
+                        "tamt": "10725000000",
+                    }
+                ],
+            },
+        )
+
+    client = KisClient(config, auth=mock_auth, transport=httpx.MockTransport(handler))
+
+    items = get_volume_ranking(client, exchange="NASD", count=1)
+
+    assert captured["path"] == "/uapi/overseas-stock/v1/ranking/trade-vol"
+    assert captured["excd"] == "NAS"
+    assert captured["prc1"] == ""
+    assert captured["prc2"] == ""
+    assert items[0].symbol == "AAPL"
 
 
 # ---------------------------------------------------------------------------
