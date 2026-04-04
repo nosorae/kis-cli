@@ -1,6 +1,7 @@
 # environment
 .env
 .env.local
+firebase-debug.log
 
 # runtime data
 data/
